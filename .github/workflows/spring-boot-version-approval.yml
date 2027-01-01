@@ -1,0 +1,133 @@
+name: Upgrade Spring Boot Version Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      spring_boot_version:
+        description: "Target Spring Boot version (e.g. 4.1.4 or 4.2.1)"
+        required: true
+        type: string
+      java_version:
+        description: "JDK version to run the build"
+        required: true
+        default: "17"
+        type: string
+      run_tests:
+        description: "Run tests after updating pom.xml"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump-spring-boot:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: "demo upgrade/demo-upgrade"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+          cache: maven
+          cache-dependency-path: "demo upgrade/demo-upgrade/pom.xml"
+
+      - name: Update Spring Boot version in pom.xml only
+        env:
+          TARGET_VERSION: ${{ inputs.spring_boot_version }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          version = os.environ["TARGET_VERSION"].strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?", version):
+              sys.exit(f"Invalid Spring Boot version: {version}")
+
+          path = "pom.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          parent_pattern = re.compile(
+              r"(<parent>\s*.*?<artifactId>spring-boot-starter-parent</artifactId>\s*<version>)([^<]+)(</version>)",
+              re.DOTALL,
+          )
+          prop_pattern = re.compile(
+              r"(<spring-boot\.version>)([^<]+)(</spring-boot\.version>)"
+          )
+
+          updated, n_parent = parent_pattern.subn(rf"\g<1>{version}\g<3>", content, count=1)
+          updated, n_prop = prop_pattern.subn(rf"\g<1>{version}\g<3>", updated, count=1)
+
+          if n_parent == 0 and n_prop == 0:
+              sys.exit("Could not find spring-boot-starter-parent or spring-boot.version in pom.xml")
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+
+          print(f"Updated parent={n_parent}, property={n_prop} to {version}")
+          EOF
+
+      - name: Verify compilation and tests
+        run: |
+          if [ -f "./.mvn/wrapper/maven-wrapper.properties" ] && [ -f "./mvnw" ]; then
+            chmod +x ./mvnw
+            MVN_CMD="./mvnw"
+          else
+            MVN_CMD="mvn"
+          fi
+
+          if [ "${{ inputs.run_tests }}" = "true" ]; then
+            "$MVN_CMD" test-compile test
+          else
+            "$MVN_CMD" test-compile
+          fi
+
+      - name: Create Pull Request
+        id: cpr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/spring-boot-${{ inputs.spring_boot_version }}
+          delete-branch: true
+          add-paths: |
+            demo upgrade/demo-upgrade/pom.xml
+          title: "chore: bump Spring Boot to ${{ inputs.spring_boot_version }}"
+          commit-message: "chore: bump Spring Boot version to ${{ inputs.spring_boot_version }}"
+          body: |
+            Version-only Spring Boot update in `demo upgrade/demo-upgrade/pom.xml`.
+
+            - **Target version:** `${{ inputs.spring_boot_version }}`
+            - **JDK:** `${{ inputs.java_version }}`
+            - **Tests executed:** `${{ inputs.run_tests }}`
+
+      - name: Send PR link for approval
+        env:
+          PR_URL: ${{ steps.cpr.outputs.pull-request-url }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          WEBHOOK_URL: ${{ secrets.PR_APPROVAL_WEBHOOK_URL }}
+        run: |
+          if [ -z "$PR_URL" ]; then
+            echo "No new PR URL returned (branch may already have a PR or no diff)."
+            exit 0
+          fi
+
+          echo "PR for approval: $PR_URL"
+          {
+            echo "### Spring Boot Upgrade Ready for Approval"
+            echo "- **PR:** [#${PR_NUMBER}](${PR_URL})"
+            echo "- **Branch:** \`chore/spring-boot-${{ inputs.spring_boot_version }}\`"
+            echo "- **Target version:** \`${{ inputs.spring_boot_version }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$WEBHOOK_URL" ]; then
+            curl -fsSL -X POST -H "Content-Type: application/json" \
+              -d "{\"text\":\"Spring Boot upgrade PR #${PR_NUMBER} (${{ inputs.spring_boot_version }}) is ready for approval: ${PR_URL}\"}" \
+              "$WEBHOOK_URL"
+          fi
