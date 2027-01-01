@@ -1,19 +1,19 @@
-name: Upgrade Spring Boot Version Only
+name: Upgrade Spring Boot Version Only ver 2
 
 on:
   workflow_dispatch:
     inputs:
       spring_boot_version:
-        description: "Target Spring Boot version (e.g. 4.1.4 or 4.2.1)"
+        description: "Target Spring Boot version (e.g. 3.5.0 or 4.0.0)"
         required: true
         type: string
       java_version:
         description: "JDK version to run the build"
         required: true
-        default: "17"
+        default: "21"
         type: string
       run_tests:
-        description: "Run tests after updating pom.xml"
+        description: "Run ./mvnw test after updating pom.xml"
         required: true
         default: true
         type: boolean
@@ -91,7 +91,6 @@ jobs:
           fi
 
       - name: Create Pull Request
-        id: cpr
         uses: peter-evans/create-pull-request@v8
         with:
           branch: chore/spring-boot-${{ inputs.spring_boot_version }}
@@ -106,28 +105,3 @@ jobs:
             - **Target version:** `${{ inputs.spring_boot_version }}`
             - **JDK:** `${{ inputs.java_version }}`
             - **Tests executed:** `${{ inputs.run_tests }}`
-
-      - name: Send PR link for approval
-        env:
-          PR_URL: ${{ steps.cpr.outputs.pull-request-url }}
-          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
-          WEBHOOK_URL: ${{ secrets.PR_APPROVAL_WEBHOOK_URL }}
-        run: |
-          if [ -z "$PR_URL" ]; then
-            echo "No new PR URL returned (branch may already have a PR or no diff)."
-            exit 0
-          fi
-
-          echo "PR for approval: $PR_URL"
-          {
-            echo "### Spring Boot Upgrade Ready for Approval"
-            echo "- **PR:** [#${PR_NUMBER}](${PR_URL})"
-            echo "- **Branch:** \`chore/spring-boot-${{ inputs.spring_boot_version }}\`"
-            echo "- **Target version:** \`${{ inputs.spring_boot_version }}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ -n "$WEBHOOK_URL" ]; then
-            curl -fsSL -X POST -H "Content-Type: application/json" \
-              -d "{\"text\":\"Spring Boot upgrade PR #${PR_NUMBER} (${{ inputs.spring_boot_version }}) is ready for approval: ${PR_URL}\"}" \
-              "$WEBHOOK_URL"
-          fi
