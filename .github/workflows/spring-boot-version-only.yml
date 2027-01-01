@@ -1,0 +1,95 @@
+name: Upgrade Spring Boot Version Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      spring_boot_version:
+        description: "Target Spring Boot version (e.g. 3.5.0 or 4.0.0)"
+        required: true
+        type: string
+      java_version:
+        description: "JDK version to run the build"
+        required: true
+        default: "21"
+        type: string
+      run_tests:
+        description: "Run ./mvnw test after updating pom.xml"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump-spring-boot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+          cache: maven
+
+      - name: Update Spring Boot version in pom.xml only
+        env:
+          TARGET_VERSION: ${{ inputs.spring_boot_version }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          version = os.environ["TARGET_VERSION"].strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?", version):
+              sys.exit(f"Invalid Spring Boot version: {version}")
+
+          path = "pom.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          parent_pattern = re.compile(
+              r"(<parent>\s*.*?<artifactId>spring-boot-starter-parent</artifactId>\s*<version>)([^<]+)(</version>)",
+              re.DOTALL,
+          )
+          prop_pattern = re.compile(
+              r"(<spring-boot\.version>)([^<]+)(</spring-boot\.version>)"
+          )
+
+          updated, n_parent = parent_pattern.subn(rf"\g<1>{version}\g<3>", content, count=1)
+          updated, n_prop = prop_pattern.subn(rf"\g<1>{version}\g<3>", updated, count=1)
+
+          if n_parent == 0 and n_prop == 0:
+              sys.exit("Could not find spring-boot-starter-parent or spring-boot.version in pom.xml")
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+
+          print(f"Updated parent={n_parent}, property={n_prop} to {version}")
+          EOF
+
+      - name: Verify compilation and tests
+        run: |
+          chmod +x ./mvnw
+          if [ "${{ inputs.run_tests }}" = "true" ]; then
+            ./mvnw test-compile test
+          else
+            ./mvnw test-compile
+          fi
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/spring-boot-${{ inputs.spring_boot_version }}
+          delete-branch: true
+          title: "chore: bump Spring Boot to ${{ inputs.spring_boot_version }}"
+          commit-message: "chore: bump Spring Boot version to ${{ inputs.spring_boot_version }}"
+          body: |
+            Version-only Spring Boot update in `pom.xml`.
+
+            - **Target version:** `${{ inputs.spring_boot_version }}`
+            - **JDK:** `${{ inputs.java_version }}`
+            - **Tests executed:** `${{ inputs.run_tests }}`
