@@ -73,6 +73,7 @@ jobs:
           PR_TITLE="chore: bump Spring Boot to ${VERSION}"
           PR_BODY="Version-only Spring Boot update in ${POM_PATH}. Target version: ${VERSION}"
 
+          # Only stage pom.xml so build artifacts (like target/) are never committed
           git add -- "$POM_PATH"
 
           if git diff --cached --quiet; then
