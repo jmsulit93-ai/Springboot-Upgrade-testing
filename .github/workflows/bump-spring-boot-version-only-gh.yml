@@ -1,4 +1,63 @@
-- name: Create Pull Request (git + gh)
+name: Bump Spring Boot Version (POM Only - gh)
+
+on:
+  workflow_dispatch:
+    inputs:
+      spring_boot_version:
+        description: "Target Spring Boot version (e.g. 4.1.4 or 4.2.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump-spring-boot:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: "demo upgrade/demo-upgrade"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Update Spring Boot version in pom.xml only
+        env:
+          TARGET_VERSION: ${{ inputs.spring_boot_version }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          version = os.environ["TARGET_VERSION"].strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?", version):
+              sys.exit(f"Invalid Spring Boot version: {version}")
+
+          path = "pom.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          parent_pattern = re.compile(
+              r"(<parent>\s*.*?<artifactId>spring-boot-starter-parent</artifactId>\s*<version>)([^<]+)(</version>)",
+              re.DOTALL,
+          )
+          prop_pattern = re.compile(
+              r"(<spring-boot\.version>)([^<]+)(</spring-boot\.version>)"
+          )
+
+          updated, n_parent = parent_pattern.subn(rf"\g<1>{version}\g<3>", content, count=1)
+          updated, n_prop = prop_pattern.subn(rf"\g<1>{version}\g<3>", updated, count=1)
+
+          if n_parent == 0 and n_prop == 0:
+              sys.exit("Could not find spring-boot-starter-parent or spring-boot.version in pom.xml")
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+
+          print(f"Updated parent={n_parent}, property={n_prop} to {version}")
+          EOF
+
+      - name: Create Pull Request (git + gh)
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -12,8 +71,8 @@
           BRANCH_NAME="chore/spring-boot-${VERSION}"
           COMMIT_MSG="chore: bump Spring Boot version to ${VERSION}"
           PR_TITLE="chore: bump Spring Boot to ${VERSION}"
+          PR_BODY="$(printf 'Version-only Spring Boot update in `%s`.\n\n- **Target version:** `%s`' "$POM_PATH" "$VERSION")"
 
-          # Only stage pom.xml so build artifacts (like target/) are never committed
           git add -- "$POM_PATH"
 
           if git diff --cached --quiet; then
@@ -34,16 +93,20 @@
             echo "Updated existing PR: $EXISTING_PR_URL"
             gh pr edit "$EXISTING_PR_URL" \
               --title "$PR_TITLE" \
-              --body "Version-only Spring Boot update in \`${POM_PATH}\`.
-
-- **Target version:** \`${VERSION}\`"
+              --body "$PR_BODY"
+            PR_URL="$EXISTING_PR_URL"
           else
             PR_URL="$(gh pr create \
               --base "$BASE_BRANCH" \
               --head "$BRANCH_NAME" \
               --title "$PR_TITLE" \
-              --body "Version-only Spring Boot update in \`${POM_PATH}\`.
-
-- **Target version:** \`${VERSION}\`")"
+              --body "$PR_BODY")"
             echo "Created PR: $PR_URL"
           fi
+
+          {
+            echo "### Spring Boot Upgrade Ready for Approval"
+            echo "- **PR:** ${PR_URL}"
+            echo "- **Branch:** \`${BRANCH_NAME}\`"
+            echo "- **Target version:** \`${VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
