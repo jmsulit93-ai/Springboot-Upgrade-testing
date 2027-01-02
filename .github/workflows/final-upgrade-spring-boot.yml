@@ -5,8 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       spring_boot_version:
-        description: "Target Spring Boot version (e.g. 3.5.0)"
+        description: "Target Spring Boot version (e.g. 4.1.5)"
         required: true
+        type: string
+
+      pom_file:
+        description: "Path to pom.xml"
+        required: true
+        default: "pom.xml"
         type: string
 
 permissions:
@@ -22,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -31,19 +37,26 @@ jobs:
       - name: Update Spring Boot Version
         env:
           TARGET_VERSION: ${{ inputs.spring_boot_version }}
+          POM_FILE: ${{ inputs.pom_file }}
         run: |
           python3 - <<'PY'
           import os
           import re
           from pathlib import Path
 
-          pom = Path("pom.xml")
-          content = pom.read_text()
-
+          pom = Path(os.environ["POM_FILE"])
           version = os.environ["TARGET_VERSION"]
 
-          if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?", version):
+          if not re.fullmatch(
+              r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?",
+              version
+          ):
               raise SystemExit("Invalid Spring Boot version format")
+
+          if not pom.is_file():
+              raise SystemExit(f"Cannot find POM file: {pom}")
+
+          content = pom.read_text()
 
           pattern = (
               r"(<parent>\s*"
@@ -61,16 +74,19 @@ jobs:
 
           if count != 1:
               raise SystemExit(
-                  "Spring Boot parent declaration not found. No changes made."
+                  "Spring Boot parent declaration not found."
               )
 
           pom.write_text(updated)
 
-          print(f"Spring Boot upgraded to {version}")
+          print(f"Updated {pom} to Spring Boot {version}")
           PY
 
       - name: Validate Maven Project
-        run: mvn -B -ntp validate
+        env:
+          POM_FILE: ${{ inputs.pom_file }}
+        run: |
+          mvn -B -ntp -f "$POM_FILE" validate
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v7
@@ -79,13 +95,12 @@ jobs:
           branch: automation/upgrade-spring-boot
           delete-branch: true
           commit-message: "chore: upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
-          title: "chore: Upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
+          title: "Upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
           body: |
-            ## Spring Boot Upgrade
+            ## Spring Boot Version Upgrade
 
-            - Updated Spring Boot parent version in pom.xml.
+            - Updated Spring Boot parent version.
             - Target version: ${{ inputs.spring_boot_version }}
-            - Maven validation executed.
+            - Maven validation executed successfully.
 
-            Please review and merge.
-          labels: dependencies, automated
+            Please review before merging.
