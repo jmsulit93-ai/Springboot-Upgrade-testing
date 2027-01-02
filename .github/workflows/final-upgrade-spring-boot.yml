@@ -1,0 +1,91 @@
+
+name: Upgrade Spring Boot Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      spring_boot_version:
+        description: "Target Spring Boot version (e.g. 3.5.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  upgrade-spring-boot:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Update Spring Boot Version
+        env:
+          TARGET_VERSION: ${{ inputs.spring_boot_version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          pom = Path("pom.xml")
+          content = pom.read_text()
+
+          version = os.environ["TARGET_VERSION"]
+
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?", version):
+              raise SystemExit("Invalid Spring Boot version format")
+
+          pattern = (
+              r"(<parent>\s*"
+              r"<groupId>org\.springframework\.boot</groupId>\s*"
+              r"<artifactId>spring-boot-starter-parent</artifactId>\s*"
+              r"<version>)([^<]+)(</version>)"
+          )
+
+          updated, count = re.subn(
+              pattern,
+              lambda m: m.group(1) + version + m.group(3),
+              content,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "Spring Boot parent declaration not found. No changes made."
+              )
+
+          pom.write_text(updated)
+
+          print(f"Spring Boot upgraded to {version}")
+          PY
+
+      - name: Validate Maven Project
+        run: mvn -B -ntp validate
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/upgrade-spring-boot
+          delete-branch: true
+          commit-message: "chore: upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
+          title: "chore: Upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
+          body: |
+            ## Spring Boot Upgrade
+
+            - Updated Spring Boot parent version in pom.xml.
+            - Target version: ${{ inputs.spring_boot_version }}
+            - Maven validation executed.
+
+            Please review and merge.
+          labels: dependencies, automated
