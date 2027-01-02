@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Update Spring Boot version in pom.xml only
         env:
@@ -71,9 +73,8 @@ jobs:
           BRANCH_NAME="chore/spring-boot-${VERSION}"
           COMMIT_MSG="chore: bump Spring Boot version to ${VERSION}"
           PR_TITLE="chore: bump Spring Boot to ${VERSION}"
-          PR_BODY="Version-only Spring Boot update in ${POM_PATH}. Target version: ${VERSION}"
+          PR_BODY="Version-only Spring Boot update in \`${POM_PATH}\`. Target version: \`${VERSION}\`."
 
-          # Only stage pom.xml so build artifacts (like target/) are never committed
           git add -- "$POM_PATH"
 
           if git diff --cached --quiet; then
@@ -84,8 +85,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git checkout -B "$BRANCH_NAME"
+          git fetch origin "$BASE_BRANCH"
+          git checkout -B "$BRANCH_NAME" "origin/$BASE_BRANCH"
+          git checkout -- "$POM_PATH" 2>/dev/null || true
+
+          # Re-apply the pom.xml edit onto the fresh branch cleanly
+          git checkout "$GITHUB_SHA" -- "$POM_PATH"
+          git add -- "$POM_PATH"
           git commit -m "$COMMIT_MSG"
+
+          git fetch origin "$BRANCH_NAME" 2>/dev/null || true
           git push --force-with-lease -u origin "$BRANCH_NAME"
 
           EXISTING_PR_URL="$(gh pr list --head "$BRANCH_NAME" --base "$BASE_BRANCH" --state open --json url --jq '.[0].url // empty')"
