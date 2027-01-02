@@ -1,4 +1,4 @@
-name: Upgrade Spring Boot version
+name: Upgrade Spring Boot versionn
 
 on:
   workflow_dispatch:
