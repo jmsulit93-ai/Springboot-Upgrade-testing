@@ -71,7 +71,7 @@ jobs:
           BRANCH_NAME="chore/spring-boot-${VERSION}"
           COMMIT_MSG="chore: bump Spring Boot version to ${VERSION}"
           PR_TITLE="chore: bump Spring Boot to ${VERSION}"
-          PR_BODY="$(printf 'Version-only Spring Boot update in `%s`.\n\n- **Target version:** `%s`' "$POM_PATH" "$VERSION")"
+          PR_BODY="Version-only Spring Boot update in ${POM_PATH}. Target version: ${VERSION}"
 
           git add -- "$POM_PATH"
 
