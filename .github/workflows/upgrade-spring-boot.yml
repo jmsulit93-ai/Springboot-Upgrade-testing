@@ -1,0 +1,98 @@
+name: Upgrade Spring Boot version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target version, e.g. 4.2.2 (blank = latest stable in current major)"
+        required: false
+        type: string
+  schedule:
+    - cron: "0 1 * * 1" # Mondays 01:00 UTC (09:00 in the Philippines)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upgrade-spring-boot
+
+env:
+  PROJECT_DIR: "demo upgrade/demo-upgrade"
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21" # match <java.version> in your pom.xml
+
+      - name: Update Spring Boot version in pom.xml
+        id: bump
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys, urllib.request
+
+          URL = ("https://repo1.maven.org/maven2/org/springframework/boot/"
+                 "spring-boot-starter-parent/maven-metadata.xml")
+          STABLE = re.compile(r"\d+\.\d+\.\d+")
+
+          def key(v):
+              return tuple(int(x) for x in re.match(r"(\d+)\.(\d+)\.(\d+)", v).groups())
+
+          with open("pom.xml", encoding="utf-8", newline="") as f:
+              pom = f.read()
+
+          # Only the version inside the Spring Boot <parent> block is touched
+          parent = re.search(r"<parent>.*?</parent>", pom, re.S)
+          if not parent or "<artifactId>spring-boot-starter-parent</artifactId>" not in parent.group():
+              sys.exit("spring-boot-starter-parent not found in <parent>")
+
+          version = re.search(r"<version>\s*([^<\s]+)\s*</version>", parent.group())
+          current = version.group(1)
+
+          metadata = urllib.request.urlopen(URL, timeout=30).read().decode()
+          released = [v for v in re.findall(r"<version>([^<]+)</version>", metadata)
+                      if STABLE.fullmatch(v)]
+
+          target = os.environ.get("REQUESTED", "").strip()
+          if target:
+              if target not in released:
+                  sys.exit(f"{target} is not a published stable release")
+          else:
+              target = max((v for v in released if key(v)[0] == key(current)[0]), key=key)
+
+          changed = key(target) > key(current)
+          if changed:
+              start = parent.start() + version.start(1)
+              end = parent.start() + version.end(1)
+              with open("pom.xml", "w", encoding="utf-8", newline="") as f:
+                  f.write(pom[:start] + target + pom[end:])
+
+          print(f"Current: {current}, target: {target}, changed: {changed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"changed={str(changed).lower()}\nversion={target}\n")
+          EOF
+
+      - name: Build and test
+        if: steps.bump.outputs.changed == 'true'
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: mvn -B clean verify
+
+      - name: Commit pom.xml only
+        if: steps.bump.outputs.changed == 'true'
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pom.xml
+          git commit -m "chore: bump Spring Boot version to $VERSION"
+          git push
