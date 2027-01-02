@@ -5,14 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       spring_boot_version:
-        description: "Target Spring Boot version (e.g. 4.1.5)"
+        description: "Target Spring Boot version (e.g. 4.2.5)"
         required: true
-        type: string
-
-      pom_file:
-        description: "Path to pom.xml"
-        required: true
-        default: "pom.xml"
         type: string
 
 permissions:
@@ -24,9 +18,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Set up Java
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
@@ -34,30 +30,41 @@ jobs:
           java-version: '17'
           cache: maven
 
+      # 3. Update Spring Boot Version
       - name: Update Spring Boot Version
         env:
           TARGET_VERSION: ${{ inputs.spring_boot_version }}
-          POM_FILE: ${{ inputs.pom_file }}
         run: |
           python3 - <<'PY'
           import os
           import re
           from pathlib import Path
 
-          pom = Path(os.environ["POM_FILE"])
+          # Exact POM location
+          pom = Path("demo_upgrade/demo-upgrade/pom.xml")
+
+          # Target Spring Boot version
           version = os.environ["TARGET_VERSION"]
 
+          # Validate version format
           if not re.fullmatch(
               r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?",
               version
           ):
-              raise SystemExit("Invalid Spring Boot version format")
+              raise SystemExit(
+                  f"Invalid Spring Boot version: {version}"
+              )
 
+          # Check if POM exists
           if not pom.is_file():
-              raise SystemExit(f"Cannot find POM file: {pom}")
+              raise SystemExit(
+                  f"Cannot find POM file: {pom}"
+              )
 
+          # Read POM
           content = pom.read_text()
 
+          # Find Spring Boot parent version only
           pattern = (
               r"(<parent>\s*"
               r"<groupId>org\.springframework\.boot</groupId>\s*"
@@ -65,6 +72,7 @@ jobs:
               r"<version>)([^<]+)(</version>)"
           )
 
+          # Replace version
           updated, count = re.subn(
               pattern,
               lambda m: m.group(1) + version + m.group(3),
@@ -72,22 +80,28 @@ jobs:
               count=1
           )
 
+          # Stop if Spring Boot parent is not found
           if count != 1:
               raise SystemExit(
                   "Spring Boot parent declaration not found."
               )
 
+          # Save updated POM
           pom.write_text(updated)
 
-          print(f"Updated {pom} to Spring Boot {version}")
+          print("--------------------------------")
+          print("Spring Boot upgrade successful!")
+          print(f"File: {pom}")
+          print(f"New Version: {version}")
+          print("--------------------------------")
           PY
 
+      # 4. Validate Maven Project
       - name: Validate Maven Project
-        env:
-          POM_FILE: ${{ inputs.pom_file }}
         run: |
-          mvn -B -ntp -f "$POM_FILE" validate
+          mvn -B -ntp -f demo_upgrade/demo-upgrade/pom.xml validate
 
+      # 5. Create Pull Request
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v7
         with:
@@ -95,12 +109,19 @@ jobs:
           branch: automation/upgrade-spring-boot
           delete-branch: true
           commit-message: "chore: upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
-          title: "Upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
+          title: "chore: Upgrade Spring Boot to ${{ inputs.spring_boot_version }}"
           body: |
             ## Spring Boot Version Upgrade
 
+            This automated PR upgrades the Spring Boot version.
+
+            ### Changes
             - Updated Spring Boot parent version.
             - Target version: ${{ inputs.spring_boot_version }}
-            - Maven validation executed successfully.
+            - Maven validation completed successfully.
+
+            ### Modified File
+            - demo_upgrade/demo-upgrade/pom.xml
 
             Please review before merging.
+          labels: dependencies, automated
